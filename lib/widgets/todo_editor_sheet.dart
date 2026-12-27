@@ -137,7 +137,10 @@ class _TodoEditorSheetState extends State<TodoEditorSheet> {
                   left: 20,
                   top: 14,
                   right: 20,
-                  bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+                  bottom:
+                      MediaQuery.viewInsetsOf(context).bottom +
+                      MediaQuery.paddingOf(context).bottom +
+                      24,
                 ),
                 child: Form(
                   key: _formKey,

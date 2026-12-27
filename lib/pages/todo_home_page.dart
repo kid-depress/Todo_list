@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/todo_draft.dart';
@@ -9,6 +11,9 @@ import '../services/notification_service.dart';
 import '../services/todo_storage.dart';
 import '../widgets/todo_editor_sheet.dart';
 import 'background_keepalive_guide_page.dart';
+import 'settings_page.dart';
+
+const double _homeMaxWidth = 720;
 
 class _TodoStateSnapshot {
   const _TodoStateSnapshot({
@@ -23,10 +28,18 @@ class _TodoStateSnapshot {
 }
 
 class TodoHomePage extends StatefulWidget {
-  const TodoHomePage({super.key, this.storage, this.notificationService});
+  const TodoHomePage({
+    super.key,
+    this.storage,
+    this.notificationService,
+    required this.seedColor,
+    required this.onSeedColorChanged,
+  });
 
   final TodoStorage? storage;
   final NotificationService? notificationService;
+  final ValueListenable<Color> seedColor;
+  final Future<void> Function(Color color) onSeedColorChanged;
 
   @override
   State<TodoHomePage> createState() => _TodoHomePageState();
@@ -97,14 +110,17 @@ class _TodoHomePageState extends State<TodoHomePage> {
 
     final DateTime now = DateTime.now();
     final int missedCount = todos
-        .where((TodoItem t) => !t.completed && t.dueAt != null && t.dueAt!.isBefore(now))
+        .where(
+          (TodoItem t) =>
+              !t.completed && t.dueAt != null && t.dueAt!.isBefore(now),
+        )
         .length;
     if (missedCount > 0 && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('有 $missedCount 项提醒已过期')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('有 $missedCount 项提醒已过期')));
       });
     }
   }
@@ -117,9 +133,9 @@ class _TodoHomePageState extends State<TodoHomePage> {
       return true;
     } catch (_) {
       if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('保存失败，请重试')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
       return false;
     }
   }
@@ -292,8 +308,7 @@ class _TodoHomePageState extends State<TodoHomePage> {
         _todos.where((TodoItem item) => item.completed).toList(),
       TodoFilter.today => _todos.where((TodoItem item) {
         return !item.completed &&
-            item.dueAt != null &&
-            _isSameDay(item.dueAt!, now);
+            DateUtils.isSameDay(item.dueAt?.toLocal(), now);
       }).toList(),
     };
 
@@ -308,24 +323,6 @@ class _TodoHomePageState extends State<TodoHomePage> {
     });
     return filtered;
   }
-
-  int get _pendingCount =>
-      _todos.where((TodoItem item) => !item.completed).length;
-
-  List<TodoItem> get _todayTodos {
-    final DateTime now = DateTime.now();
-    return _todos
-        .where(
-          (TodoItem item) =>
-              !item.completed &&
-              item.dueAt != null &&
-              _isSameDay(item.dueAt!, now),
-        )
-        .toList();
-  }
-
-  List<TodoItem> get _completedTodos =>
-      _todos.where((TodoItem item) => item.completed).toList();
 
   Future<void> _addTodo(TodoDraft draft) async {
     final TodoItem item = TodoItem(
@@ -367,13 +364,6 @@ class _TodoHomePageState extends State<TodoHomePage> {
     });
   }
 
-  Future<void> _deleteTodo(TodoItem item) async {
-    await _runPersistedMutation(() {
-      _todos.removeWhere((TodoItem current) => current.id == item.id);
-      _todos = List<TodoItem>.from(_todos);
-    });
-  }
-
   Future<void> _openEditor({TodoItem? item}) async {
     final TodoDraft? draft = await showModalBottomSheet<TodoDraft>(
       context: context,
@@ -395,146 +385,192 @@ class _TodoHomePageState extends State<TodoHomePage> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final List<TodoItem> visibleTodos = _visibleTodos;
+    final ColorScheme colors = theme.colorScheme;
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: Text(
-          '任务提醒',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        actions: <Widget>[
-          IconButton.filledTonal(
-            onPressed: _ensureReminderPermissions,
-            icon: const Icon(Icons.notifications_active_outlined),
-            tooltip: '检查提醒权限',
-          ),
-          const SizedBox(width: 12),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditor(),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('新建任务'),
-      ),
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              Color(0xFFF2EBDD),
-              Color(0xFFF7F5EF),
-              Color(0xFFE8F0EC),
+        toolbarHeight: 84,
+        titleSpacing: 20,
+        centerTitle: true,
+        excludeHeaderSemantics: true,
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        foregroundColor: colors.onSurface,
+        title: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _homeMaxWidth),
+          child: Row(
+            children: <Widget>[
+              const Expanded(child: _HomeBrand()),
+              _buildSettingsButton(colors),
             ],
           ),
         ),
-        child: SafeArea(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: _reload,
-                  child: LayoutBuilder(
-                    builder:
-                        (BuildContext context, BoxConstraints constraints) {
-                          final bool wide = constraints.maxWidth >= 840;
-                          final EdgeInsets padding = EdgeInsets.fromLTRB(
-                            wide ? 28 : 16,
-                            14,
-                            wide ? 28 : 16,
-                            104,
-                          );
-
-                          if (wide) {
-                            return ListView(
-                              padding: padding,
-                              children: <Widget>[
-                                Center(
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 1180,
-                                    ),
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        SizedBox(
-                                          width: 340,
-                                          child: _DashboardRail(
-                                            pendingCount: _pendingCount,
-                                            todayCount: _todayTodos.length,
-                                            completedCount:
-                                                _completedTodos.length,
-                                            selectedFilter: _filter,
-                                            onFilterChanged:
-                                                (TodoFilter value) {
-                                                  setState(
-                                                    () => _filter = value,
-                                                  );
-                                                },
-                                            permissionStatus: _permissionStatus,
-                                            onCheckPermissions:
-                                                _ensureReminderPermissions,
-                                            onOpenKeepAliveGuide:
-                                                _openKeepAliveGuide,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 20),
-                                        Expanded(
-                                          child: _TaskSurface(
-                                            filter: _filter,
-                                            todos: visibleTodos,
-                                            onOpenEditor: _openEditor,
-                                            onToggleCompleted: _toggleCompleted,
-                                            onDeleteTodo: _deleteTodo,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _loading ? null : () => _openEditor(),
+        tooltip: '新建任务',
+        backgroundColor: colors.primary,
+        foregroundColor: colors.onPrimary,
+        shape: const CircleBorder(),
+        elevation: 4,
+        child: const Icon(Icons.add_rounded, size: 28),
+      ),
+      body: SafeArea(
+        top: false,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final double inset = math.max(
+                    20.0,
+                    (constraints.maxWidth - _homeMaxWidth) / 2,
+                  );
+                  return RefreshIndicator(
+                    onRefresh: _reload,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(inset, 12, inset, 88),
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Semantics(
+                                container: true,
+                                header: true,
+                                child: Text(
+                                  switch (_filter) {
+                                    TodoFilter.pending => '待办任务',
+                                    TodoFilter.today => '今天提醒',
+                                    TodoFilter.completed => '已完成',
+                                  },
+                                  style: theme.textTheme.headlineMedium
+                                      ?.copyWith(fontWeight: FontWeight.w800),
                                 ),
-                              ],
-                            );
-                          }
-
-                          return ListView(
-                            padding: padding,
-                            children: <Widget>[
-                              _DashboardRail(
-                                pendingCount: _pendingCount,
-                                todayCount: _todayTodos.length,
-                                completedCount: _completedTodos.length,
-                                selectedFilter: _filter,
-                                onFilterChanged: (TodoFilter value) {
-                                  setState(() => _filter = value);
-                                },
-                                permissionStatus: _permissionStatus,
-                                onCheckPermissions: _ensureReminderPermissions,
-                                onOpenKeepAliveGuide: _openKeepAliveGuide,
                               ),
-                              const SizedBox(height: 16),
-                              _TaskSurface(
-                                filter: _filter,
-                                todos: visibleTodos,
-                                onOpenEditor: _openEditor,
-                                onToggleCompleted: _toggleCompleted,
-                                onDeleteTodo: _deleteTodo,
-                              ),
-                            ],
-                          );
-                        },
-                  ),
-                ),
-        ),
+                            ),
+                            const SizedBox(width: 12),
+                            Semantics(
+                              container: true,
+                              button: true,
+                              child: _buildFilterMenu(colors),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 32),
+                        _AnimatedTaskList(
+                          todos: _visibleTodos,
+                          emptyMessage: switch (_filter) {
+                            TodoFilter.pending => '暂无待办任务',
+                            TodoFilter.today => '今天没有待办提醒',
+                            TodoFilter.completed => '暂无已完成任务',
+                          },
+                          onOpenEditor: _openEditor,
+                          onToggleCompleted: _toggleCompleted,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }
 
-  bool _isSameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
+  Widget _buildSettingsButton(ColorScheme colors) {
+    final bool needsAttention = _permissionStatus?.allRequiredGranted == false;
+
+    return IconButton(
+      tooltip: needsAttention ? '设置，提醒权限待确认' : '设置',
+      icon: Badge(
+        isLabelVisible: needsAttention,
+        backgroundColor: colors.primary,
+        child: const Icon(Icons.settings_outlined, size: 27),
+      ),
+      onPressed: _loading
+          ? null
+          : () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (BuildContext context) => SettingsPage(
+                  seedColor: widget.seedColor,
+                  onSeedColorChanged: widget.onSeedColorChanged,
+                  onCheckReminderPermissions: _ensureReminderPermissions,
+                  onOpenKeepAliveGuide: _openKeepAliveGuide,
+                ),
+              ),
+            ),
+    );
+  }
+
+  Widget _buildFilterMenu(ColorScheme colors) {
+    final BorderRadius borderRadius = BorderRadius.circular(28);
+    return PopupMenuButton<TodoFilter>(
+      tooltip: '筛选任务',
+      initialValue: _filter,
+      position: PopupMenuPosition.under,
+      borderRadius: borderRadius,
+      shape: RoundedRectangleBorder(
+        borderRadius: borderRadius,
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      color: colors.surfaceContainer,
+      onSelected: (TodoFilter filter) => setState(() => _filter = filter),
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<TodoFilter>>[
+        for (final TodoFilter filter in TodoFilter.values)
+          PopupMenuItem<TodoFilter>(
+            value: filter,
+            child: Semantics(
+              selected: filter == _filter,
+              child: Text(
+                switch (filter) {
+                  TodoFilter.pending => '待办',
+                  TodoFilter.today => '今天',
+                  TodoFilter.completed => '已完成',
+                },
+                style: filter == _filter
+                    ? TextStyle(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w700,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+      ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: colors.outlineVariant),
+          borderRadius: borderRadius,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '筛选',
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.filter_list_rounded,
+                  color: colors.onSurface,
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   TodoItem? _findTodoById(int id) {
     for (final TodoItem item in _todos) {
@@ -546,328 +582,58 @@ class _TodoHomePageState extends State<TodoHomePage> {
   }
 }
 
-class _DashboardRail extends StatelessWidget {
-  const _DashboardRail({
-    required this.pendingCount,
-    required this.todayCount,
-    required this.completedCount,
-    required this.selectedFilter,
-    required this.onFilterChanged,
-    required this.permissionStatus,
-    required this.onCheckPermissions,
-    required this.onOpenKeepAliveGuide,
-  });
-
-  final int pendingCount;
-  final int todayCount;
-  final int completedCount;
-  final TodoFilter selectedFilter;
-  final ValueChanged<TodoFilter> onFilterChanged;
-  final NotificationPermissionStatus? permissionStatus;
-  final Future<void> Function() onCheckPermissions;
-  final Future<void> Function() onOpenKeepAliveGuide;
+class _HomeBrand extends StatelessWidget {
+  const _HomeBrand();
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool needsAttention =
-        permissionStatus != null && !permissionStatus!.allRequiredGranted;
+    final ColorScheme colors = theme.colorScheme;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Container(
-          padding: const EdgeInsets.all(24),
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
-            color: theme.colorScheme.primary,
-            borderRadius: BorderRadius.circular(32),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: theme.colorScheme.primary.withValues(alpha: 0.24),
-                blurRadius: 32,
-                offset: const Offset(0, 18),
-              ),
-            ],
+            color: colors.primary,
+            borderRadius: BorderRadius.circular(11),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '安排今天，\n也照顾稍后的自己。',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: theme.colorScheme.onPrimary,
-                  fontWeight: FontWeight.w900,
-                  height: 1.12,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '可为重要任务开启响铃，到点前 5 分钟会先通知，你也可以提前关闭本次响铃。',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onPrimary.withValues(alpha: 0.78),
-                  height: 1.45,
-                ),
-              ),
-            ],
+          child: Icon(
+            Icons.checklist_rounded,
+            size: 23,
+            color: colors.onPrimary,
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _MetricCard(
-                label: '待办',
-                value: pendingCount,
-                icon: Icons.radio_button_unchecked_rounded,
-                selected: selectedFilter == TodoFilter.pending,
-                onTap: () => onFilterChanged(TodoFilter.pending),
-              ),
+        const SizedBox(width: 9),
+        Flexible(
+          child: Text(
+            '待办提醒',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricCard(
-                label: '今天',
-                value: todayCount,
-                icon: Icons.today_rounded,
-                selected: selectedFilter == TodoFilter.today,
-                onTap: () => onFilterChanged(TodoFilter.today),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricCard(
-                label: '完成',
-                value: completedCount,
-                icon: Icons.done_all_rounded,
-                selected: selectedFilter == TodoFilter.completed,
-                onTap: () => onFilterChanged(TodoFilter.completed),
-              ),
-            ),
-          ],
-        ),
-        if (needsAttention) ...<Widget>[
-          const SizedBox(height: 14),
-          _PermissionCard(
-            status: permissionStatus!,
-            onCheckPermissions: onCheckPermissions,
-            onOpenKeepAliveGuide: onOpenKeepAliveGuide,
           ),
-        ],
+        ),
       ],
     );
-  }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final int value;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color contentColor = selected
-        ? theme.colorScheme.onPrimaryContainer
-        : theme.colorScheme.onSurface;
-
-    return Semantics(
-      button: true,
-      selected: selected,
-      excludeSemantics: true,
-      label: '$label，$value 项',
-      child: Card(
-        color: selected ? theme.colorScheme.primaryContainer : null,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Icon(
-                  icon,
-                  color: selected
-                      ? theme.colorScheme.onPrimaryContainer
-                      : theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '$value',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    color: contentColor,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: selected
-                        ? theme.colorScheme.onPrimaryContainer
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontWeight: selected ? FontWeight.w800 : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PermissionCard extends StatelessWidget {
-  const _PermissionCard({
-    required this.status,
-    required this.onCheckPermissions,
-    required this.onOpenKeepAliveGuide,
-  });
-
-  final NotificationPermissionStatus status;
-  final Future<void> Function() onCheckPermissions;
-  final Future<void> Function() onOpenKeepAliveGuide;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final String missing = status.missingRequiredPermissions.join('、');
-
-    return Card(
-      color: theme.colorScheme.errorContainer.withValues(alpha: 0.84),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(
-                  Icons.notification_important_rounded,
-                  color: theme.colorScheme.onErrorContainer,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '提醒权限需要确认',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onErrorContainer,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '当前缺少：$missing。建议开启通知、精确闹钟和后台保活，避免错过提醒。',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onErrorContainer,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: <Widget>[
-                FilledButton.icon(
-                  onPressed: onCheckPermissions,
-                  icon: const Icon(Icons.security_rounded),
-                  label: const Text('检查权限'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onOpenKeepAliveGuide,
-                  icon: const Icon(Icons.menu_book_rounded),
-                  label: const Text('保活引导'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TaskSurface extends StatelessWidget {
-  const _TaskSurface({
-    required this.filter,
-    required this.todos,
-    required this.onOpenEditor,
-    required this.onToggleCompleted,
-    required this.onDeleteTodo,
-  });
-
-  final TodoFilter filter;
-  final List<TodoItem> todos;
-  final Future<void> Function({TodoItem? item}) onOpenEditor;
-  final Future<void> Function(TodoItem item, bool completed) onToggleCompleted;
-  final Future<void> Function(TodoItem item) onDeleteTodo;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              _titleFor(filter),
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (todos.isEmpty)
-              const _EmptyState()
-            else
-              _AnimatedTaskList(
-                todos: todos,
-                onOpenEditor: onOpenEditor,
-                onToggleCompleted: onToggleCompleted,
-                onDeleteTodo: onDeleteTodo,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _titleFor(TodoFilter filter) {
-    return switch (filter) {
-      TodoFilter.pending => '待办任务',
-      TodoFilter.today => '今天提醒',
-      TodoFilter.completed => '已完成',
-    };
   }
 }
 
 class _AnimatedTaskList extends StatefulWidget {
   const _AnimatedTaskList({
     required this.todos,
+    required this.emptyMessage,
     required this.onOpenEditor,
     required this.onToggleCompleted,
-    required this.onDeleteTodo,
   });
 
   final List<TodoItem> todos;
+  final String emptyMessage;
   final Future<void> Function({TodoItem? item}) onOpenEditor;
   final Future<void> Function(TodoItem item, bool completed) onToggleCompleted;
-  final Future<void> Function(TodoItem item) onDeleteTodo;
 
   @override
   State<_AnimatedTaskList> createState() => _AnimatedTaskListState();
@@ -881,22 +647,21 @@ class _AnimatedTaskListState extends State<_AnimatedTaskList> {
   final Set<int> _completingTodoIds = <int>{};
 
   @override
-  void didUpdateWidget(covariant _AnimatedTaskList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final Set<int> activeIds = widget.todos
-        .map((TodoItem item) => item.id)
-        .toSet();
-    _completingTodoIds.removeWhere((int id) => !activeIds.contains(id));
-  }
-
-  @override
-  void dispose() {
-    _completingTodoIds.clear();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
+    if (widget.todos.isEmpty) {
+      final ThemeData theme = Theme.of(context);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Text(
+          widget.emptyMessage,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: widget.todos.map((TodoItem item) {
         final bool hiding = _completingTodoIds.contains(item.id);
@@ -910,22 +675,27 @@ class _AnimatedTaskListState extends State<_AnimatedTaskList> {
             duration: _completeAnimationDuration,
             curve: Curves.easeOutCubic,
             opacity: hiding ? 0 : 1,
-            child: AnimatedSize(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: hiding ? 0 : 1),
               duration: _completeAnimationDuration,
               curve: Curves.easeInOutCubicEmphasized,
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                height: hiding ? 0 : null,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _AnimatedTaskCard(
-                    item: item,
-                    isAnimatingCompletion: hiding,
-                    onTap: () => widget.onOpenEditor(item: item),
-                    onToggle: (bool completed) =>
-                        _handleToggle(item, completed),
-                    onDelete: () => widget.onDeleteTodo(item),
-                  ),
+              builder:
+                  (BuildContext context, double heightFactor, Widget? child) {
+                    return ClipRect(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: heightFactor,
+                        child: child,
+                      ),
+                    );
+                  },
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _TodoRow(
+                  item: item,
+                  isAnimatingCompletion: hiding,
+                  onTap: () => widget.onOpenEditor(item: item),
+                  onToggle: (bool completed) => _handleToggle(item, completed),
                 ),
               ),
             ),
@@ -955,183 +725,126 @@ class _AnimatedTaskListState extends State<_AnimatedTaskList> {
     }
 
     await widget.onToggleCompleted(item, true);
+    if (mounted) {
+      setState(() => _completingTodoIds.remove(item.id));
+    }
   }
 }
 
-class _AnimatedTaskCard extends StatelessWidget {
-  const _AnimatedTaskCard({
+class _TodoRow extends StatelessWidget {
+  const _TodoRow({
     required this.item,
     required this.isAnimatingCompletion,
     required this.onTap,
     required this.onToggle,
-    required this.onDelete,
   });
 
   final TodoItem item;
   final bool isAnimatingCompletion;
   final VoidCallback onTap;
   final ValueChanged<bool> onToggle;
-  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String trimmedNotes = item.notes.trim();
-    final bool hasNotes = trimmedNotes.isNotEmpty;
+    final ColorScheme colors = theme.colorScheme;
+    final bool checked = item.completed || isAnimatingCompletion;
+    final String notes = item.notes.trim();
+    final DateTime? dueAt = item.dueAt?.toLocal();
     final bool overdue =
-        !item.completed &&
-        item.dueAt != null &&
-        item.dueAt!.isBefore(DateTime.now());
-    final Color baseColor = item.completed
-        ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.42)
-        : theme.colorScheme.surfaceContainerLow;
-    final Color animatedColor =
-        Color.lerp(
-          baseColor,
-          theme.colorScheme.primaryContainer.withValues(alpha: 0.92),
-          isAnimatingCompletion ? 0.78 : 0,
-        ) ??
-        baseColor;
+        !checked && dueAt != null && dueAt.isBefore(DateTime.now());
+    final MaterialLocalizations localizations = MaterialLocalizations.of(
+      context,
+    );
+    final Color detailColor = overdue ? colors.error : colors.onSurfaceVariant;
 
-    return AnimatedScale(
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutBack,
-      scale: isAnimatingCompletion ? 0.985 : 1,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 420),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(26),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: theme.colorScheme.primary.withValues(
-                alpha: isAnimatingCompletion ? 0.22 : 0.10,
-              ),
-              blurRadius: isAnimatingCompletion ? 30 : 20,
-              offset: Offset(0, isAnimatingCompletion ? 6 : 10),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Semantics(
+          checked: checked,
+          child: IconButton(
+            tooltip: checked ? '恢复待办' : '标为完成',
+            onPressed: isAnimatingCompletion ? null : () => onToggle(!checked),
+            icon: Icon(
+              checked
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked,
+              color: checked ? colors.primary : colors.outline,
+              size: 30,
             ),
-          ],
+          ),
         ),
-        child: Material(
-          color: animatedColor,
-          borderRadius: BorderRadius.circular(26),
+        Expanded(
           child: InkWell(
-            borderRadius: BorderRadius.circular(26),
+            borderRadius: BorderRadius.circular(8),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  AnimatedScale(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutBack,
-                    scale: isAnimatingCompletion ? 1.12 : 1,
-                    child: Checkbox(
-                      value: item.completed || isAnimatingCompletion,
-                      onChanged: (bool? value) {
-                        if (value != null) {
-                          onToggle(value);
-                        }
-                      },
+                  Text(
+                    item.title,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: checked
+                          ? colors.onSurfaceVariant
+                          : colors.onSurface,
+                      decoration: checked ? TextDecoration.lineThrough : null,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    item.title,
-                                    style: theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      decoration: item.completed
-                                          ? TextDecoration.lineThrough
-                                          : TextDecoration.none,
-                                      color: item.completed
-                                          ? theme.colorScheme.onSurfaceVariant
-                                          : theme.colorScheme.onSurface,
-                                    ),
-                                  ),
-                                  if (hasNotes) ...<Widget>[
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      trimmedNotes,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                            height: 1.3,
-                                          ),
-                                    ),
-                                  ],
-                                ],
+                  if (notes.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      notes,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: 15,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  DefaultTextStyle.merge(
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: detailColor,
+                    ),
+                    child: IconTheme(
+                      data: IconThemeData(color: detailColor, size: 16),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (dueAt == null)
+                            const _TaskDetail(
+                              icon: Icons.notifications_none_rounded,
+                              label: '未设提醒',
+                            )
+                          else ...<Widget>[
+                            _TaskDetail(
+                              icon: Icons.schedule_rounded,
+                              label: localizations.formatTimeOfDay(
+                                TimeOfDay.fromDateTime(dueAt),
+                                alwaysUse24HourFormat:
+                                    MediaQuery.alwaysUse24HourFormatOf(context),
                               ),
                             ),
-                            PopupMenuButton<String>(
-                              onSelected: (String value) {
-                                if (value == 'edit') {
-                                  onTap();
-                                } else if (value == 'delete') {
-                                  onDelete();
-                                }
-                              },
-                              itemBuilder: (BuildContext context) =>
-                                  const <PopupMenuEntry<String>>[
-                                    PopupMenuItem<String>(
-                                      value: 'edit',
-                                      child: Text('编辑'),
-                                    ),
-                                    PopupMenuItem<String>(
-                                      value: 'delete',
-                                      child: Text('删除'),
-                                    ),
-                                  ],
+                            _TaskDetail(
+                              icon: Icons.calendar_today_outlined,
+                              label: localizations.formatCompactDate(dueAt),
                             ),
-                          ],
-                        ),
-                        if (hasNotes) const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            _InfoChip(
-                              icon: item.dueAt == null
-                                  ? Icons.notifications_none_rounded
-                                  : Icons.schedule_rounded,
-                              label: item.dueAt == null
-                                  ? '未设提醒'
-                                  : _formatDueAt(item.dueAt!),
-                              urgent: overdue,
-                            ),
-                            if (item.dueAt != null && item.ringOnReminder)
-                              const _InfoChip(
-                                icon: Icons.notifications_active_rounded,
-                                label: '响铃',
-                              ),
-                            if (isAnimatingCompletion || item.completed)
-                              _InfoChip(
-                                icon: isAnimatingCompletion
-                                    ? Icons.auto_awesome_rounded
-                                    : Icons.check_circle_rounded,
-                                label: isAnimatingCompletion ? '完成中...' : '已完成',
+                            if (item.ringOnReminder)
+                              const Tooltip(
+                                message: '提醒时响铃',
+                                child: Icon(Icons.notifications_rounded),
                               ),
                           ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -1139,81 +852,26 @@ class _AnimatedTaskCard extends StatelessWidget {
             ),
           ),
         ),
-      ),
+      ],
     );
-  }
-
-  String _formatDueAt(DateTime dueAt) {
-    return '${dueAt.month}/${dueAt.day} ${dueAt.hour.toString().padLeft(2, '0')}:${dueAt.minute.toString().padLeft(2, '0')}';
   }
 }
 
-class _InfoChip extends StatelessWidget {
-  const _InfoChip({
-    required this.icon,
-    required this.label,
-    this.urgent = false,
-  });
+class _TaskDetail extends StatelessWidget {
+  const _TaskDetail({required this.icon, required this.label});
 
   final IconData icon;
   final String label;
-  final bool urgent;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color background = urgent
-        ? theme.colorScheme.errorContainer
-        : theme.colorScheme.secondaryContainer.withValues(alpha: 0.55);
-    final Color foreground = urgent
-        ? theme.colorScheme.onErrorContainer
-        : theme.colorScheme.onSecondaryContainer;
-
-    return Chip(
-      avatar: Icon(icon, size: 18, color: foreground),
-      label: Text(label),
-      backgroundColor: background,
-      labelStyle: theme.textTheme.labelMedium?.copyWith(color: foreground),
-      visualDensity: VisualDensity.compact,
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 20),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.36,
-        ),
-        borderRadius: BorderRadius.circular(28),
-      ),
-      child: Column(
-        children: <Widget>[
-          Icon(Icons.inbox_rounded, size: 48, color: theme.colorScheme.primary),
-          const SizedBox(height: 14),
-          Text(
-            '这里很清爽',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '添加一个任务，让提醒帮你记住重要的事。',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon),
+        const SizedBox(width: 5),
+        Flexible(child: Text(label)),
+      ],
     );
   }
 }
@@ -1237,7 +895,12 @@ class _RingingReminderSheet extends StatelessWidget {
       direction: DismissDirection.down,
       onDismissed: (_) => onClose(),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          18 + MediaQuery.paddingOf(context).bottom,
+        ),
         child: Card(
           child: Padding(
             padding: const EdgeInsets.all(22),

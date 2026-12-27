@@ -77,11 +77,17 @@ class _BackgroundKeepAliveGuidePageState
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final EdgeInsets safePadding = MediaQuery.paddingOf(context);
 
     return Scaffold(
       appBar: AppBar(title: const Text('后台保活引导')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        padding: EdgeInsets.fromLTRB(
+          16 + safePadding.left,
+          12,
+          16 + safePadding.right,
+          32 + safePadding.bottom,
+        ),
         children: <Widget>[
           Card(
             color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),

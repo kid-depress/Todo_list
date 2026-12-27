@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 7 only supports white navigation buttons. -->
+    <color name="window_navigation_background">#40566C</color>
+</resources>

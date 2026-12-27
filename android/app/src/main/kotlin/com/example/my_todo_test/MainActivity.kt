@@ -1,6 +1,8 @@
 package com.example.my_todo_test
 
 import android.content.Intent
+import android.os.Build
+import android.view.View
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -9,6 +11,18 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var selectionSink: EventChannel.EventSink? = null
     private var pendingSelection: Int? = null
+
+    @Suppress("DEPRECATION")
+    override fun onPostResume() {
+        super.onPostResume()
+        // Flutter enables edge-to-edge from Android 10. Android 8 and 9
+        // can also draw behind the navigation bar with this layout flag.
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.Q) {
+            val decor = window.decorView
+            decor.systemUiVisibility =
+                decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

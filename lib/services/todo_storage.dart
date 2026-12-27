@@ -8,6 +8,7 @@ class TodoStorage {
 
   static const String _todosKey = 'todo_items_v1';
   static const String _nextIdKey = 'todo_next_id_v1';
+  static const String _themeSeedColorKey = 'theme_seed_color_v1';
   static const String _autoStartConfirmedKey =
       'reminder_auto_start_confirmed_v1';
   static const String _unrestrictedBackgroundConfirmedKey =
@@ -37,6 +38,18 @@ class TodoStorage {
 
   Future<void> saveNextId(int nextId) async {
     await _preferences.setInt(_nextIdKey, nextId);
+  }
+
+  Future<int?> loadThemeSeedColor() async {
+    try {
+      return await _preferences.getInt(_themeSeedColorKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveThemeSeedColor(int argb) async {
+    await _preferences.setInt(_themeSeedColorKey, argb);
   }
 
   Future<bool> loadAutoStartConfirmed() async {
